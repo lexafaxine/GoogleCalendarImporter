@@ -70,11 +70,11 @@ export class GoogleCalendarAPI {
 				);
 			}
 
-			const startOfDay = new Date(date);
-			startOfDay.setHours(0, 0, 0, 0);
-
-			const endOfDay = new Date(date);
-			endOfDay.setHours(23, 59, 59, 999);
+			// Parse YYYY-MM-DD as local date (not UTC) to avoid timezone offset issues
+			// new Date("YYYY-MM-DD") is interpreted as UTC midnight, causing day shifts in western timezones
+			const [year, month, day] = date.split('-').map(Number);
+			const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
+			const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
 
 			const response = await this.calendar.events.list({
 				calendarId: "primary",
@@ -100,19 +100,20 @@ export class GoogleCalendarAPI {
 			}
 			const taskListsResponse = await this.tasks.tasklists.list();
 			const taskLists = taskListsResponse.data.items || [];
-			
-			const targetDate = new Date(date);
-			targetDate.setHours(23, 59, 59, 999); 
+
+			// Parse YYYY-MM-DD as local date to avoid timezone offset issues
+			const [year, month, day] = date.split('-').map(Number);
+			const targetDate = new Date(year, month - 1, day, 23, 59, 59, 999);
 
 			const oneYearAgo = new Date(targetDate);
 			oneYearAgo.setDate(oneYearAgo.getDate() - 365);
-			
+
 			const taskPromises = taskLists.map(async (taskList) => {
 				if (!taskList.id) return [];
 				try {
 					const response = await this.tasks.tasks.list({
 						tasklist: taskList.id,
-						showCompleted: false, 
+						showCompleted: false,
 						maxResults: 100,
 					});
 					const tasks = response.data.items || [];

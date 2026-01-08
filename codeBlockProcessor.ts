@@ -8,7 +8,7 @@ import ErrorDisplay from './ui/ErrorDisplay.svelte';
 
 export function createCodeBlockProcessor(api: GoogleCalendarAPI) {
   return (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
-    const child = new CalendarCodeBlock(el, source, api);
+    const child = new CalendarCodeBlock(el, source, api, ctx.sourcePath);
     ctx.addChild(child);
   };
 }
@@ -17,22 +17,25 @@ class CalendarCodeBlock extends MarkdownRenderChild {
   private component: any;
   private source: string;
   private api: GoogleCalendarAPI;
+  private sourcePath: string;
 
-  constructor(containerEl: HTMLElement, source: string, api: GoogleCalendarAPI) {
+  constructor(containerEl: HTMLElement, source: string, api: GoogleCalendarAPI, sourcePath: string) {
     super(containerEl);
     this.source = source;
     this.api = api;
+    this.sourcePath = sourcePath;
   }
 
   onload() {
     try {
       const query = parseQuery(this.source);
-      
+
       this.component = new CalendarDisplay({
         target: this.containerEl,
         props: {
           api: this.api,
           query: query,
+          sourcePath: this.sourcePath,
         },
       });
     } catch (error) {
