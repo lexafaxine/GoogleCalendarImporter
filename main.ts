@@ -1,8 +1,10 @@
-import { App, Plugin, PluginSettingTab, Setting, TFile, MarkdownView, moment } from 'obsidian';
+import { App, Plugin, PluginSettingTab, Setting, TFile, MarkdownView, moment, Notice, Platform } from 'obsidian';
 import { GoogleCalendarAPI, GoogleCalendarCredentials } from './googleCalendarAPI';
 import { Credentials } from "google-auth-library";
 import { createCodeBlockProcessor } from './codeBlockProcessor';
 import { DateInputModal } from './dateInputModal';
+import { OAuthHandler } from './oauthHandler';
+import { OAuthServer } from './oauthServer';
 
 interface GoogleCalendarImporterSettings {
 	enabledForDailyNotes: boolean;
@@ -23,6 +25,7 @@ const DEFAULT_SETTINGS: GoogleCalendarImporterSettings = {
 export default class GoogleCalendarImporter extends Plugin {
 	settings: GoogleCalendarImporterSettings;
 	private googleCalendarAPI: GoogleCalendarAPI;
+	private oauthHandler: OAuthHandler;
 
 	async onload() {
 		await this.loadSettings();
@@ -59,6 +62,21 @@ export default class GoogleCalendarImporter extends Plugin {
 			createCodeBlockProcessor(this.googleCalendarAPI)
 		);
 
+		// Register obsidian:// protocol handler for OAuth callback (works on mobile)
+		this.registerObsidianProtocolHandler('google-calendar-importer', async (params) => {
+			if (this.oauthHandler.hasPendingAuth()) {
+				try {
+					const tokens = await this.oauthHandler.handleCallback(params);
+					if (tokens) {
+						new Notice('Google Calendar authorized successfully!');
+					}
+				} catch (error) {
+					console.error('OAuth callback error:', error);
+					new Notice('Google Calendar authorization failed. Check console for details.');
+				}
+			}
+		});
+
 		this.addSettingTab(new GoogleCalendarSettingTab(this.app, this));
 	}
 
@@ -66,10 +84,14 @@ export default class GoogleCalendarImporter extends Plugin {
 		if (this.googleCalendarAPI) {
 			this.googleCalendarAPI.cleanup();
 		}
+		if (this.oauthHandler) {
+			this.oauthHandler.cleanup();
+		}
 	}
 
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		this.oauthHandler = new OAuthHandler();
 		this.initializeGoogleCalendarAPI(); // TODO: reload authenticate info real time rather than after loadSettings.
 	}
 
@@ -96,12 +118,31 @@ export default class GoogleCalendarImporter extends Plugin {
 
 	async handleGoogleAuth() {
 		if (!this.settings.googleClientId || !this.settings.googleClientSecret) {
+			new Notice('Please configure Google Client ID and Secret first.');
 			return;
 		}
 
 		try {
-			const tokens = await this.googleCalendarAPI.startOAuthFlow();
-			if (tokens.access_token && tokens.refresh_token) {
+			const credentials = {
+				clientId: this.settings.googleClientId,
+				clientSecret: this.settings.googleClientSecret,
+			};
+
+			let tokens: Credentials;
+
+			if (Platform.isMobile) {
+				// Mobile: Use obsidian:// protocol handler
+				// Note: Requires an "iOS" type OAuth client in Google Cloud Console
+				// with redirect URI: obsidian://google-calendar-importer
+				new Notice('Opening Google authorization page... After authorizing, you will be redirected back to Obsidian.');
+				tokens = await this.oauthHandler.startOAuthFlow(credentials);
+			} else {
+				// Desktop: Use localhost server (existing behavior)
+				new Notice('Opening Google authorization page...');
+				tokens = await this.googleCalendarAPI.startOAuthFlow();
+			}
+
+			if (tokens.access_token) {
 				this.settings.googleAccessToken = tokens.access_token;
 				this.settings.googleRefreshToken = tokens.refresh_token || '';
 				await this.saveSettings();
@@ -110,9 +151,11 @@ export default class GoogleCalendarImporter extends Plugin {
 					"google-calendar",
 					createCodeBlockProcessor(this.googleCalendarAPI)
 				);
+				new Notice('Google Calendar authorized successfully!');
 			}
 		} catch (error) {
 			console.error('Error during OAuth flow:', error);
+			new Notice('Google Calendar authorization failed. See console for details.');
 		}
 	}
 
@@ -174,7 +217,7 @@ class GoogleCalendarSettingTab extends PluginSettingTab {
 	}
 
 	display(): void {
-		const {containerEl} = this;
+		const { containerEl } = this;
 
 		containerEl.empty();
 
@@ -188,7 +231,7 @@ class GoogleCalendarSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}));
 
-		containerEl.createEl('h3', {text: 'Google Calendar API'});
+		containerEl.createEl('h3', { text: 'Google Calendar API' });
 
 		new Setting(containerEl)
 			.setName('Google client ID')
